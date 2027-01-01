@@ -26,7 +26,8 @@
 |---|---|---|
 | 全市场快照构建 | 本机/云电脑 `python scripts/build_snapshot.py` | 抓全市场行情 + 资讯，构建每日短线池、评分、标注自选，落盘快照 |
 | 15:10 收盘同步 | 本机定时任务 `df4b727f` | 读本机同花顺 `SelfStockInfo.json` **默认顺序前 100 只**，自动补齐名称/概念/行情，更新云库 `watchlist`（观察/标注池，源头即收敛为 100 只） |
-| 08:35 早盘简报 | 纯云端定时任务 `a9b6a54b` | 按「市场热点+新资讯催化+近期强势」提炼全市场短线候选，精简落库 3 表 + pool_meta_json/pool_json |
+| 08:35 早盘简报 | 云端定时任务 `a9b6a54b` | 按「市场热点+新资讯催化+近期强势」提炼全市场短线候选，精简落库 3 表 + pool_meta_json/pool_json；纯云端逻辑、不绑定本机目录，电脑关机也能跑（客户端确认云端来源类型，见 `workbuddy/03_cloud_task_0835_prompt.md`） |
+| 其余 3 条 | 本机定时任务 | 15:10 自选同步 / 15:20 回测 / 周五 15:35 权重优化均依赖本机同花顺文件与 Python 脚本，保留本地执行，需开机 |
 | 15:20 收盘 T+1 回测 | 本机定时任务 `0dcdafb4` | `backtest.py daily`：冻结 T 日精选 Top20、拉取 T+1 收盘验证胜率/超额/可执行过滤，落盘 `snapshots/backtest/records.jsonl` |
 | 周五 15:35 权重优化 | 本机定时任务 `b5ae0bc4` | `backtest.py weekly`：自然周分层归因+因子IC+收缩式坐标上升，输出周报与 `config/weight_params.json`（样本不足/不显著则不调整） |
 | 网站应用 | 云端常驻 | OAuth 登录 + 云数据库 4 表（RLS 仅 authenticated）+ 浏览器「选同花顺文件夹上传」 |
