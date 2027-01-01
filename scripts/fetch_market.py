@@ -13,18 +13,23 @@ from typing import Any, Dict, List
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# 自选观察/标注池统一限定：同花顺自选列表默认顺序前 100 只（保持文件原始顺序，不排序）
+# 源头 15:10 同步 / 前端文件夹导入均只保留前 100，本地/云库/前端/定时任务四处一致
+WATCHLIST_LIMIT = 100
+
 
 def _polite_sleep(min_s: float = 0.8, max_s: float = 1.6) -> None:
     time.sleep(random.uniform(min_s, max_s))
 
 
-def load_watchlist() -> List[Dict[str, Any]]:
+def load_watchlist(limit: int = WATCHLIST_LIMIT) -> List[Dict[str, Any]]:
     wl_path = BASE_DIR / "data" / "watchlist.json"
     if not wl_path.exists():
         return []
     with wl_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
-    return data.get("stocks", [])
+    stocks: List[Dict[str, Any]] = data.get("stocks", [])
+    return stocks[:limit] if limit and limit > 0 else stocks
 
 
 def fetch_live_market_data(watchlist: List[Dict[str, Any]], use_demo: bool = False) -> Dict[str, Any]:

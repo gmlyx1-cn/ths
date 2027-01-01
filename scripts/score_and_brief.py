@@ -12,7 +12,7 @@
 2. 个股五维评分表（资讯催化25% + 个股活跃度25% + 概念热度20% + 走势形态20% + 板块联动10%），
    其中「活跃度/走势形态」吸收真实/近似 K 线涨停基因，并做风险扣分
 3. 短线异动预警雷达（放量突破 / 连续流入 / 连续放量 / 高换手）
-4. 盘前精选关注池 Top5（资讯催化关联股 + 融合评分，至少 2 只来自资讯推荐）
+4. 盘前精选关注池 Top20（资讯催化关联股 + 综合评分降序，至少 2 只来自资讯推荐）
 5. 3 条概念配置研判（代码层硬校验：资讯催化 + 市场活跃度推荐占比 >= 30%）
 """
 from __future__ import annotations
@@ -450,7 +450,7 @@ def compute_scores_and_briefing(
 
     alerts.sort(key=lambda a: stocks_map[a["code"]]["totalScore"], reverse=True)
 
-    # ---------------------------------------------------------------- 盘前精选 Top5
+    # ---------------------------------------------------------------- 盘前精选 Top20（综合评分降序）
     # 资讯催化关联股 + 技术/股性融合评分，强制至少 2 只来自资讯推荐
     cat_codes = [c for c in news_catalyst if c in stocks_map]
     cat_codes.sort(key=lambda c: (news_catalyst[c]["catalystScore"], stocks_map[c]["totalScore"]), reverse=True)
@@ -469,16 +469,23 @@ def compute_scores_and_briefing(
         if c not in chosen:
             chosen.append(c)
     for c in sorted(cat_codes + rest_codes, key=_composite, reverse=True):
-        if len(chosen) >= 5:
+        if len(chosen) >= 20:
             break
         if c not in chosen:
             chosen.append(c)
-    # 最终按融合评分降序展示，保证 priority 与分数一致
+    # 最终按综合（融合）评分降序展示，保证 priority 与分数一致
     chosen.sort(key=_composite, reverse=True)
 
-    priority_list = ["S级必盯", "A+级前排", "A级趋势", "A-级活跃", "B+级轮动"]
+    def _priority_of(i: int) -> str:
+        if i < 2: return "S级必盯"
+        if i < 5: return "A+级前排"
+        if i < 9: return "A级趋势"
+        if i < 13: return "A-级活跃"
+        if i < 17: return "B+级轮动"
+        return "B级观察"
+
     premarket_picks = []
-    for idx, code in enumerate(chosen[:5]):
+    for idx, code in enumerate(chosen[:20]):
         st = stocks_map[code]
         c_obj = concept_by_id.get(st["conceptId"], concepts[0])
         nc = news_catalyst.get(code)
@@ -489,7 +496,7 @@ def compute_scores_and_briefing(
                        if nc else f"命中「{c_obj['name']}」热点簇（资讯热度 {c_obj['newsScore']}），板块净流入 {c_obj['netInflow']:+.1f}亿")
         premarket_picks.append({
             "code": code,
-            "priority": priority_list[idx],
+            "priority": _priority_of(idx),
             "tag": tag,
             "compositeScore": _composite(code),
             "fromNewsCatalyst": bool(nc),

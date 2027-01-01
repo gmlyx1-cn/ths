@@ -440,7 +440,10 @@
     });
   }
 
+  const WATCHLIST_LIMIT = 100; // 自选观察/标注池限定：同花顺默认顺序前 100 只（不排序；与本地/15:10 同步/08:35 任务一致）
+
   function buildSnapshot(watchlistRows, snapRows, clusterRows, pickRows) {
+    watchlistRows = (watchlistRows || []).slice(0, WATCHLIST_LIMIT);
     const latest = snapRows[0] || {};
     const clusters = clusterRows.length ? clusterRows.map(c => ({
       id: c.cluster_id || "",
@@ -881,6 +884,8 @@
         updated_at: new Date().toISOString(),
       });
     }
+    // 自选观察/标注池限定：仅保留同花顺默认顺序前 100 只写入云库（源头即收敛，四处一致）
+    if (unique.length > WATCHLIST_LIMIT) unique.length = WATCHLIST_LIMIT;
     // 删除不在新清单中的旧行
     const kept = unique.map(r => r.code);
     const old = await cloud.database.from("watchlist").select("code");

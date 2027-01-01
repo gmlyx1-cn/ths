@@ -183,6 +183,12 @@ def sync_watchlist(
         return 2, payload
 
     detected_codes = parse_watchlist_file(target_file)
+    # 自选观察/标注池限定：同花顺自选列表默认顺序前 100 只（保持原始顺序，不排序；与 load_watchlist/前端/定时任务一致）
+    try:
+        from fetch_market import WATCHLIST_LIMIT
+    except ImportError:
+        WATCHLIST_LIMIT = 100
+    detected_codes = detected_codes[:WATCHLIST_LIMIT]
     if not detected_codes:
         payload = {
             "status": "empty_parse",
