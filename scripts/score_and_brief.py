@@ -33,8 +33,9 @@ def load_config() -> Dict[str, Any]:
     cfg_path = BASE_DIR / "config" / "concept_taxonomy.yaml"
     if yaml is not None and cfg_path.exists():
         with cfg_path.open("r", encoding="utf-8") as f:
-            return yaml.safe_load(f)
-    return {
+            cfg = yaml.safe_load(f)
+    else:
+        cfg = {
         "concept_ranking_weights": {
             "news_catalyst": 0.35,
             "limit_up_density": 0.25,
@@ -54,6 +55,18 @@ def load_config() -> Dict[str, Any]:
             "max_yesterday_recap_ratio": 0.25,
         },
     }
+    # 周度回测优化权重：若 config/weight_params.json 存在且 active，覆盖五维权重与融合系数
+    try:
+        wp = BASE_DIR / "config" / "weight_params.json"
+        if wp.exists():
+            import json as _json
+            opt = _json.loads(wp.read_text(encoding="utf-8"))
+            if opt.get("active") and opt.get("stock_5dim_weights"):
+                cfg.setdefault("stock_5dim_weights", {}).update(opt["stock_5dim_weights"])
+                cfg["blend_alpha"] = float(opt.get("blend_alpha", 0.45))
+    except Exception:
+        pass
+    return cfg
 
 
 # ---------------------------------------------------------------- 技术基因（近似 / 真实）
@@ -457,11 +470,13 @@ def compute_scores_and_briefing(
     rest_codes = [c for c, st in stocks_map.items() if c not in news_catalyst]
     rest_codes.sort(key=lambda c: stocks_map[c]["totalScore"], reverse=True)
 
+    alpha = float(cfg.get("blend_alpha", 0.45))
+
     def _composite(code: str) -> float:
         st = stocks_map[code]
         cat_score = news_catalyst[code]["catalystScore"] if code in news_catalyst else st["totalScore"] * 0.8
         tech_score = st["totalScore"] - sw["news_catalyst"] * st["scores"][0]["score"]
-        return round(0.45 * cat_score + 0.55 * tech_score + (4.0 if code in news_catalyst else 0.0), 1)
+        return round(alpha * cat_score + (1 - alpha) * tech_score + (4.0 if code in news_catalyst else 0.0), 1)
 
     chosen: List[str] = []
     # 强制至少 2 只来自资讯催化关联股（取催化+技术融合分最高者）

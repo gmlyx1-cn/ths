@@ -285,27 +285,66 @@ def _limit_pct(code: str, name: str = "") -> float:
     return 9.8
 
 
+def _rows_to_kline(rows: List[List[Any]]) -> List[Dict[str, Any]]:
+    """腾讯 newfqkline / fqkline 的 qfqday 数组 -> 标准日K字典列表。"""
+    out: List[Dict[str, Any]] = []
+    prev_close = None
+    for p in rows:
+        if len(p) < 6:
+            continue
+        try:
+            o, c, h, low, vol = float(p[1]), float(p[2]), float(p[3]), float(p[4]), float(p[5])
+            pct = ((c / prev_close - 1) * 100.0) if prev_close else 0.0
+            amp = ((h - low) / prev_close * 100.0) if prev_close else 0.0
+            out.append({"date": p[0], "open": o, "close": c, "high": h, "low": low,
+                        "vol": vol, "amount": 0.0, "amp": round(amp, 2),
+                        "pct": round(pct, 2), "turnover": 0.0})
+            prev_close = c
+        except Exception:
+            continue
+    return out
+
+
 def fetch_kline(code: str, lmt: int = 130) -> List[Dict[str, Any]]:
-    """前复权日K：优先腾讯（稳定可用），东财兜底；统一返回 kline_gene 所需字段。"""
+    """前复权日K多源链路：腾讯 newfqkline（主，稳定）→ 新浪 KLineData（兜底）→ 东财（末位）。
+
+    2027-01-01 探测结论：旧接口 web.ifzq.gtimg.cn/appstock/app/fqkline/get 已返回 501，
+    改用 proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get（12/12 成功，~1s/12只），
+    新浪 CN_MarketData.getKLineData 作第二兜底（12/12 成功）。统一返回 kline_gene 所需字段，按日期升序。
+    """
     mk = "sh" if code.startswith(("6", "9")) else ("bj" if code.startswith(("43", "83", "87", "88", "92")) else "sz")
-    url = ("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s%s,day,,,%d,qfq"
-           % (mk, code, lmt))
-    # 腾讯接口偶发连接重置，重试 2 次（并发时更稳），避免误落被拒的东财兜底
+    qq = mk + code
+
+    # 源1：腾讯新接口 newfqkline（前复权 qfqday）
+    url = ("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param=%s,day,,,%d,qfq"
+           % (qq, lmt))
     for _attempt in range(2):
         try:
-            d = get_json(url, timeout=3.5)
-            node = ((d or {}).get("data") or {}).get(mk + code) or {}
+            d = get_json(url, timeout=4.0)
+            node = ((d or {}).get("data") or {}).get(qq) or {}
             rows = node.get("qfqday") or node.get("day") or []
-            out: List[Dict[str, Any]] = []
+            out = _rows_to_kline(rows)
+            if len(out) >= 6:
+                return out
+            break
+        except Exception:
+            time.sleep(0.15)
+
+    # 源2：新浪 KLineData（前复权，日线 scale=240，返回 dict 数组）
+    sina_url = ("https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+                "CN_MarketData.getKLineData?symbol=%s&scale=240&ma=no&datalen=%d" % (qq, lmt))
+    try:
+        d = get_json(sina_url, timeout=4.0,
+                     headers={"Referer": "https://finance.sina.com.cn"})
+        if isinstance(d, list) and len(d) >= 6:
+            out = []
             prev_close = None
-            for p in rows:
-                if len(p) < 6:
-                    continue
+            for p in d:
                 try:
-                    o, c, h, low, vol = float(p[1]), float(p[2]), float(p[3]), float(p[4]), float(p[5])
+                    o, c, h, low, vol = float(p["open"]), float(p["close"]), float(p["high"]), float(p["low"]), float(p["volume"])
                     pct = ((c / prev_close - 1) * 100.0) if prev_close else 0.0
                     amp = ((h - low) / prev_close * 100.0) if prev_close else 0.0
-                    out.append({"date": p[0], "open": o, "close": c, "high": h, "low": low,
+                    out.append({"date": str(p["day"])[:10], "open": o, "close": c, "high": h, "low": low,
                                 "vol": vol, "amount": 0.0, "amp": round(amp, 2),
                                 "pct": round(pct, 2), "turnover": 0.0})
                     prev_close = c
@@ -313,17 +352,17 @@ def fetch_kline(code: str, lmt: int = 130) -> List[Dict[str, Any]]:
                     continue
             if len(out) >= 6:
                 return out
-            break
-        except Exception:
-            time.sleep(0.2)
-    # 东财兜底（本网络常被拒，缩短超时避免拖累批量）
+    except Exception:
+        pass
+
+    # 源3：东财 push2his（末位兜底，本网络偶发被拒，短超时）
     secid = ("1." + code) if code.startswith(("6", "9")) else ("0." + code)
     url = ("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=%s"
            "&fields1=f1,f2,f3,f4,f5,f6"
            "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f61&klt=101&fqt=1&end=20500101&lmt=%d"
            % (secid, lmt))
     try:
-        d = get_json(url, timeout=2.0)
+        d = get_json(url, timeout=2.5)
     except Exception:
         return []
     out = []
