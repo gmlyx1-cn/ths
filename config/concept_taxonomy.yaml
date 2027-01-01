@@ -1,0 +1,72 @@
+# ==============================================================================
+# 两级概念树 + 短线评分权重 + 早盘简报配额硬约束配置
+# ==============================================================================
+
+concept_ranking_weights:
+  news_catalyst: 0.35      # 提高市场资讯权重至 35%
+  limit_up_density: 0.25   # 涨停家数、占比与连板梯队
+  main_force_inflow: 0.20  # 主力大单净流入占比
+  turnover_activity: 0.12  # 成交额放大与全市场占比
+  breadth_momentum: 0.08   # 板块上涨家数广度
+
+stock_5dim_weights:
+  news_catalyst: 0.25      # 资讯催化（含负向澄清/减持 -30 门控）
+  stock_activity: 0.25     # 个股活跃度 + 近一年涨跌停基因
+  concept_heat: 0.20       # 所属二级概念热度与增速
+  price_structure: 0.20    # 走势形态与放量突破
+  sector_linkage: 0.10     # 同板块龙头/中军/跟风联动度
+
+morning_briefing_rules:
+  min_catalyst_and_activity_ratio: 0.30   # 资讯催化 + 市场活跃度推荐合计 >= 30%
+  max_yesterday_recap_ratio: 0.25         # 昨日盘面复盘 <= 25%
+
+short_term_alert_thresholds:
+  volume_breakout_ratio: 2.0              # 放量突破量比阈值
+  high_turnover_min: 10.0                 # 活跃换手下限 (%)
+  continuous_inflow_days: 3               # 连续主力净流入天数
+  continuous_volume_days: 3               # 连续放量天数
+
+source_authority_weights:
+  official: 1.0            # 部委/交易所/公司公告
+  zsxq_chaoren: 0.95       # 知识星球“超人”高权重观点
+  cls: 0.75                # 财联社电报
+  ths: 0.70                # 同花顺 7x24
+  xueqiu: 0.45             # 雪球热议
+  guba: 0.35               # 东方财富股吧
+
+# 两级概念映射树（可随时增改；本地自动映射扁平板块与关键词）
+taxonomy:
+  - id: c_phys_ai
+    parent: AI算力与应用
+    name: 物理AI
+    keywords: ["物理AI", "Physical AI", "世界模型", "具身智能", "VLA", "仿真引擎", "人形机器人"]
+    em_board_aliases: ["人形机器人", "AI智能体", "机器视觉"]
+    core_stocks: ["003021", "301661", "300488", "000678", "301119", "300278", "300307"]
+
+  - id: c_fintech
+    parent: 金融科技与信创
+    name: 数字货币·金融科技
+    keywords: ["数字货币", "跨境支付", "稳定币", "金融科技", "互金", "银行IT", "鸿蒙金融"]
+    em_board_aliases: ["互联金融", "数字货币", "跨境支付", "华为欧拉"]
+    core_stocks: ["300386", "002104", "300674", "603106", "603138", "300520", "600797"]
+
+  - id: c_edge_chip
+    parent: 半导体自主可控
+    name: 端侧AI芯片
+    keywords: ["端侧AI", "AI眼镜", "SoC", "NPU", "MEMS", "算力芯片", "高速连接器"]
+    em_board_aliases: ["AI眼镜", "半导体概念", "传感器", "铜缆高速连接"]
+    core_stocks: ["603893", "300456", "300991"]
+
+  - id: c_nuclear_heavy
+    parent: 高端装备与能源
+    name: 核电重装·氢能
+    keywords: ["核电", "可控核聚变", "氢能", "重型装备", "特高压", "电力设备"]
+    em_board_aliases: ["核能核电", "可控核聚变", "氢能源"]
+    core_stocks: ["603169", "300215", "603098"]
+
+  - id: c_solid_bat
+    parent: 新能源迭代
+    name: 固态电池·储能
+    keywords: ["固态电池", "硫化物", "钠离子", "储能", "锂电池", "动力电池"]
+    em_board_aliases: ["固态电池", "钠离子电池", "储能"]
+    core_stocks: ["300473", "002245", "600152", "300530"]

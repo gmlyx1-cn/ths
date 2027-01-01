@@ -1,0 +1,23 @@
+# ==============================================================================
+# A股短线监控终端 · 本地环境变量模板（请手动复制到项目根目录并改名为 .env，切勿公开）
+# ==============================================================================
+
+# 1. Gemini API Key（Google AI Pro 会员每月含 $10 API 额度，用于新闻聚合点评 + 截屏OCR）
+GEMINI_API_KEY=
+
+# 2. 可选：Gemini 模型选择（默认 gemini-2.5-flash，成本极低且支持视觉 OCR）
+GEMINI_MODEL=gemini-2.5-flash
+
+# 3. 可选：Tushare Pro Token（如有 5000+ 积分，可提供最稳定的主力资金与涨跌停池）
+TUSHARE_TOKEN=
+
+# 4. 可选：知识星球（超人博主）本地 Cookie（仅限本地家庭宽带低频拉取，严禁同步至公网）
+ZSXQ_ACCESS_TOKEN=
+ZSXQ_GROUP_ID=
+
+# 5. 同花顺本地自选股目录或文件路径（留空则由 sync_ths_watchlist.py 自动扫描常见安装路径）
+# 示例：C:\同花顺软件\同花顺\mx_136588541 或直接指向 SelfStockInfo.json / StockBlock.ini
+THS_WATCHLIST_PATH=
+
+# 6. 可选：通达信本地自选股文件路径（用于自动同步 ZXG.blk）
+TDX_ZXG_PATH=C:\new_tdx\T0002\blocknew\ZXG.blk

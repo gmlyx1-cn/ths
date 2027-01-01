@@ -1,0 +1,73 @@
+{
+  "description": "WorkBuddy 网站应用云数据库表结构（方案B：本地15:10同花顺同步 + 云端08:35早盘自动化）",
+  "auth_policy": {
+    "require_login": true,
+    "visibility": "private_owner_only",
+    "note": "仅允许应用所有者登录后查看与修改自选股及盘前简报，禁止匿名访问。"
+  },
+  "tables": {
+    "watchlist": {
+      "primary_key": "code",
+      "fields": {
+        "code": "string (6位A股代码，如 300386)",
+        "name": "string (股票简称)",
+        "board": "string (主板 10% / 创业板 20% / 科创板 20%)",
+        "concept": "string (所属二级概念)",
+        "price": "number (最新价)",
+        "pct": "number (涨跌幅%)",
+        "turnover_rate": "number (换手率%)",
+        "vol_ratio": "number (量比)",
+        "market_cap_yi": "number (总市值亿元)",
+        "added_date": "string (加入自选日期 YYYY-MM-DD)",
+        "added_price": "number|null (加入自选时价格)",
+        "added_return_pct": "number|null (自选以来收益%)",
+        "sync_source": "string (ths_auto / ocr_screenshot / manual)",
+        "updated_at": "datetime"
+      }
+    },
+    "daily_snapshots": {
+      "primary_key": "trade_date",
+      "fields": {
+        "trade_date": "string (YYYY-MM-DD)",
+        "generated_at": "datetime",
+        "market_overview_json": "json (大盘指数、成交额、涨跌停、炸板率、主线)",
+        "concepts_json": "json (强势题材概念矩阵，含35%资讯权重复合分、主力净流入)",
+        "northbound_json": "json (严格819新口径：盘后总成交、近10日十大活跃股、盘中代理)",
+        "briefing_picks_json": "json (3条概念配置研判，资讯催化+市场活跃度占比>=30%)",
+        "short_term_alerts_json": "json (放量突破/连续流入/连续放量/高换手预警池)",
+        "ai_morning_summary": "string (早盘60字主线总评)"
+      }
+    },
+    "hotspot_clusters": {
+      "primary_key": "cluster_id",
+      "fields": {
+        "cluster_id": "string",
+        "trade_date": "string (YYYY-MM-DD)",
+        "concept_id": "string",
+        "concept_path": "array<string>",
+        "title": "string (L1热点簇精简标题)",
+        "heat": "number (0-100)",
+        "sentiment": "string (强利好/利好/中性/分歧警示)",
+        "sources_json": "json (来源标签：知识星球超人/财联社/同花顺/雪球/股吧)",
+        "related_stocks_json": "json (关联个股+相关度+角色)",
+        "ai_comment_json": "json (3条短线博弈点评与证伪条件)",
+        "articles_json": "json (L2抽屉完整原文列表)"
+      }
+    },
+    "premarket_picks": {
+      "primary_key": "pick_id",
+      "fields": {
+        "pick_id": "string (YYYY-MM-DD_code)",
+        "trade_date": "string",
+        "code": "string",
+        "priority": "string (S级必盯/A+级前排/A级趋势等)",
+        "total_score": "number (五维评分总分)",
+        "scores_json": "json (资讯催化25%/活跃度25%/概念热度20%/形态20%/联动10%)",
+        "reason_trend": "string (昨日走势量价理由)",
+        "reason_news": "string (隔夜资讯催化理由)",
+        "expect_open": "string (09:25竞价观察点与证伪条件)",
+        "extra_json": "jsonb (融合扩展：tag/compositeScore/fromNewsCatalyst/bucket/riskNotes)"
+      }
+    }
+  }
+}

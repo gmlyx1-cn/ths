@@ -1,0 +1,119 @@
+# 项目进度交接说明 · A股短线监控与决策终端
+
+> 用途：把本项目当前进度完整交代给「另一台设备 / 云电脑 / 下一次会话」，实现无损接力。
+> 更新时间：2026-12-30（最后实跑与发布状态）
+
+---
+
+## 1. 项目一句话定位
+
+以**同花顺真实自选股（442 只）**为底座，融合「盘前简报」「短线炒股」两套体系的 **A 股短线决策终端**：本机每日收盘同步自选，云端每早出简报与精选，浏览器随时查看 V3 深色终端。
+
+| 关键标识 | 值 |
+|---|---|
+| 线上访问 | https://a-share-terminal-77569.app.workbuddy.host/?sharecode=IXUBZFULFM |
+| 云服务应用 ID（`applicationId` / `appId`） | `wbapp_wUVUEEAZ7gQ6K17bLxGaEz` |
+| 入口文件（`.genie` 的 `entryHtml`） | `index.html`（根路径直接提供应用本体，OAuth 回调不丢参） |
+| 本机同花顺路径（仅本机 15:10 用，不入库） | 见根目录 `.env` 的 `THS_WATCHLIST_PATH` |
+| 本机定时任务 15:10「A股收盘同花顺自选同步」 | `df4b727f` |
+| 云端定时任务 08:35「A股早盘8:35主线简报与精选池」 | `a9b6a54b` |
+
+---
+
+## 2. 当前进度总览（已完成）
+
+1. **自选股真实识别**：442 只全部为真实名称/行情/概念，无 `待同步_` 占位；云库 `watchlist` 校验 `total=442 / named=437 / concepts=128`（剩余 5 个为 4 个同花顺板块指数码与 `002013` 特殊标的）。
+2. **真实行情与股性基因**：`market_data.py` 以腾讯全市场行情 + 腾讯前复权日 K 为主数据源，`kline_gene()` 计算 60 日涨停、最高/当前连板、MA 多头、60 日新高、放量倍数、距低点、跳空缺口。
+3. **融合评分引擎**：`score_and_brief.py` 以工作台五维评分（资讯催化 25% / 个股活跃 25% / 概念热度 20% / 走势形态 20% / 板块联动 10%）为基准，吸收 stock-radar 的资讯催化推荐股池、真实/近似 K 线基因、风险扣分与操作分型（连板接力 / 放量突破 / 首板观察 / 趋势低吸 / 异动观察）。盘前精选 Top5 强制至少 2 只来自热点簇关联推荐股，按 `0.45×催化分 + 0.55×技术分` 融合排序。
+4. **云数据库 4 表 + RLS**：`watchlist`、`daily_snapshots`、`hotspot_clusters`、`premarket_picks`，全部仅授权 `authenticated`（未登录访客不可见）；`premarket_picks.extra_json` 存 tag/compositeScore/fromNewsCatalyst/bucket/riskNotes。
+5. **登录与设备信任**：微信 / WorkBuddy OAuth 扫码登录，回调保参；**登录一次原设备 30 天免重复验证**（`TRUST_DAYS=30` + 每 5 分钟/切前台主动续期）。
+6. **页面重排**：V3 深色终端 6 页单屏布局——①决策主盘 ②资讯热点 ③资金北向 ④短线预警 ⑤个股详情 ⑥自选全表（唯一可整页滚动）。概念矩阵点题材→②带筛选；任意股票点击→⑤并可返回；1440×900 无头 Chrome 验证 5 个单屏页零溢出。
+7. **浏览器导入自选**：网页右上角「选同花顺文件夹」用 `<input webkitdirectory>` 选文件夹，自动识别 `SelfStockInfo.json > StockBlock.ini > *.sel/*.ebk > ZXG.blk`，直连腾讯行情补齐名称/现价/涨幅/换手后覆盖云库——**彻底摆脱本机路径依赖**。
+8. **08:35 任务精简**：聚焦池 `ORDER BY abs(pct) DESC LIMIT 80` + 热点关联股按需点查，单次落库热点簇 ≤8 / 精选 5 / 快照 1，检索过大时按「①热点簇→②关联股→③精选与快照」分阶段写入。
+9. **多端准备（本轮）**：`git init`、`.gitignore`（排除 `.env` 与生成物）、脱敏 `.env.example`、本交接文档、README 更新。
+
+---
+
+## 3. 运行闭环与数据契约
+
+```
+[本机 15:10] 同花顺 SelfStockInfo.json ──sync_ths_watchlist.py + market_data.enrich_stocks──> 云库 watchlist
+                                                                                                   │
+[云端 08:35] 联网资讯/行情 ──聚焦池+关联股补查、融合评分──> 云库 daily_snapshots / hotspot_clusters / premarket_picks
+                                                                                                   │
+[网站应用]   OAuth 登录 ──cloud-layer.js 读 4 表 + 内联 442 只离线兜底快照──> 6 页 V3 终端（手机/电脑/云电脑均可）
+```
+
+- 资讯催化来源：`hotspot_clusters[].relatedStocks`（字段 `code/relevance/role`）。
+- 评分权重与概念树定义见 `config/concept_taxonomy.yaml`；云库表结构见 `workbuddy/cloud_db_schema.json`；08:35 完整规则见 `workbuddy/03_cloud_task_0835_prompt.md`。
+
+---
+
+## 4. 多端协作方案（已按推荐落地本地部分）
+
+采用 **方案 A（Git 私有仓库做代码主干）+ 方案 C（浏览器选文件夹导入替代本机路径）**：
+
+- **已在本机完成**：初始化 Git、`.gitignore`、`.env.example`、脱敏、初始提交。
+- **需要你在 Gitee / GitHub 建一个私有仓库并推送**（含密钥的 `.env` 不会入库）：
+  ```bash
+  git remote add origin <你的私有仓库地址>
+  git branch -M main
+  git push -u origin main
+  ```
+
+### 在云电脑建立项目并继承进度
+
+> 说明：当前会话运行在本机，与小程序云电脑沙箱磁盘隔离，**无法直接往云电脑写入文件**；但通过上面的私有仓库 + 本交接文档，云电脑里一步即可「建项目 + 接进度」。
+
+在云电脑打开 WorkBuddy 任务，把下面这段直接发给它即可：
+
+```text
+我在云电脑继续维护一个 A 股短线决策终端项目。请在本工作区执行：
+1. git clone <我的私有仓库地址> .（若目录非空则 clone 到子目录）
+2. 阅读根目录 PROJECT_HANDOFF.md 与 README.md 了解全部进度
+3. pip install -r requirements.txt
+4. python scripts/build_web_app.py   # 重建被 .gitignore 排除的根 index.html
+5. 不要创建或填写 .env（云电脑不需要本机同花顺路径与密钥）；
+   自选股更新用网页右上角「选同花顺文件夹上传」完成。
+完成后告诉我当前项目状态与可执行的维护操作。
+```
+
+重建根入口后，若需在云电脑侧重新发布网站应用，对这份目录发布即可，**链接与 `applicationId` 保持不变**（发布入口见 `.genie`：appId `wbapp_wUVUEEAZ7gQ6K17bLxGaEz`、entryHtml `index.html`）。
+
+---
+
+## 5. 关键文件与脚本速查
+
+| 文件 | 作用 |
+|---|---|
+| `scripts/build_web_app.py` | 从 `frontend/app.html` + `frontend/data/latest_snapshot.js` 重建根 `index.html`（发布前必跑） |
+| `scripts/build_snapshot.py` | 生成 `snapshots/YYYY-MM-DD/dashboard.json`、`mobile_brief.html`、`frontend/data/latest_snapshot.js` |
+| `scripts/sync_ths_watchlist.py` | 读 `.env` 指向的同花顺文件，生成 `data/watchlist*.json` 与同步载荷 |
+| `scripts/sync_cloud_watchlist.py` | 参数化分批把 442 只 UPSERT 到云库 `watchlist` |
+| `scripts/market_data.py` / `score_and_brief.py` | 行情/日K/股性基因 + 融合评分引擎 |
+| `frontend/cloud-layer.js` | OAuth、30 天信任、云库读写、文件夹导入（核心前端逻辑） |
+| `workbuddy/03_cloud_task_0835_prompt.md` | 08:35 云端任务完整提示词 |
+
+常用命令：
+```bash
+pip install -r requirements.txt
+python scripts/build_web_app.py
+python scripts/sync_ths_watchlist.py --dry-run   # 仅本机，需 .env 指向同花顺文件
+```
+
+---
+
+## 6. 已知边界与注意事项
+
+- **密钥绝不入库**：`.env` 含 `GEMINI_API_KEY / TUSHARE_TOKEN / ZSXQ_ACCESS_TOKEN` 与本机同花顺路径，已由 `.gitignore` 排除；云电脑/其他设备按需单独配置，且知识星球令牌严禁上公网。
+- **同花顺路径仅本机有效**：云电脑不存在 `C:\Users\mslyx\Soft\同花顺\...`，15:10 脚本在云电脑直接跑会找不到文件，改用浏览器「选文件夹上传」。
+- **根 `index.html` 是生成物**：clone 后本地没有它，先跑 `python scripts/build_web_app.py` 再发布或离线预览。
+- **云电脑 BETA 差异**：产物「打开文件夹」为灰（需另存为本地）；不支持专家团/套件技能，但本项目用的定时任务、云服务、应用发布均不受影响。
+- **概念虚高已修正**：非主线股统一归入中性概念 `c_broad`，避免蹭主线 92 分。
+
+---
+
+## 7. 后续待观察
+
+- 08:35 / 15:10 两条定时任务的实跑稳定性与数据量（当前云库总计 <90KB，无需真分批）。
+- 若后续要让 15:10 也完全脱离本机，可将收盘同步一并改为纯云端/浏览器导入（方案 C 彻底版），从此任何设备打开网页即可维护数据。

@@ -1,0 +1,5 @@
+appId: wbapp_wUVUEEAZ7gQ6K17bLxGaEz
+name: A股短线终端
+localDir: C:\Users\mslyx\Documents\AI-files\Gemini\a-share-terminal
+appType: web
+entryHtml: index.html

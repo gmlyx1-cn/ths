@@ -1,0 +1,11 @@
+akshare>=1.20.0
+pandas>=2.2.0
+numpy>=1.26.0
+requests>=2.32.0
+pyyaml>=6.0.2
+python-dotenv>=1.0.1
+google-genai>=1.0.0
+Pillow>=10.4.0
+# 可选（如有 Tushare 积分或本地通达信 vipdoc 可取消注释）
+# tushare>=1.4.0
+# mootdx>=0.11.0

@@ -1,0 +1,36 @@
+# ==============================================================================
+# A股短线终端 · Git 忽略规则
+# 原则：密钥与本机路径零入库；大体积生成物可由脚本重建，不入库
+# ==============================================================================
+
+# 1. 密钥 / 本机绑定配置（严禁入库）
+.env
+.env.*
+!.env.example
+
+# 2. Python 运行缓存
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# 3. 大体积/可重建生成物
+#    根 index.html 由 scripts/build_web_app.py 从 frontend/app.html +
+#    frontend/data/latest_snapshot.js 一键重建
+index.html
+snapshots/
+data/cache/
+data/watchlist_sync_payload.json
+
+# 4. WorkBuddy 本地会话记忆与临时产物（非源码，各端独立）
+.workbuddy/
+*.log
+*.tmp
+
+# 5. 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
