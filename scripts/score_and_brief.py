@@ -223,10 +223,23 @@ def _advice_of(bucket: str, st: Dict[str, Any], gene: Dict[str, Any]) -> str:
 def compute_scores_and_briefing(
     market_data: Dict[str, Any],
     hotspot_clusters: List[Dict[str, Any]],
+    daily_pool: Optional[Dict[str, Any]] = None,
+    watchlist: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
+    """
+    v5 底座：选股域为每日全市场短线池（daily_pool['pool_enriched']），
+    自选股不再参与选股，仅作为观察池逐只做短线特征标注。
+    兼容旧调用：daily_pool 为空时回退到 watchlist_enriched。
+    """
     cfg = load_config()
     cw = cfg["concept_ranking_weights"]
     sw = cfg["stock_5dim_weights"]
+
+    universe: List[Dict[str, Any]] = (
+        daily_pool["pool_enriched"] if daily_pool and daily_pool.get("pool_enriched")
+        else market_data["watchlist_enriched"]
+    )
+    cat_map = (daily_pool.get("cat_map") if daily_pool else None) or {}
 
     cluster_heat_map = {hc["conceptId"]: hc["heat"] for hc in hotspot_clusters}
     concepts = market_data["concepts"]
@@ -251,46 +264,57 @@ def compute_scores_and_briefing(
 
     # ---------------------------------------------------------------- 资讯催化推荐股池
     # 吸收「盘前简报」_brief_catalyst_picks：热点簇 relatedStocks × 相关度 × 热度 × 情绪门控
-    news_catalyst: Dict[str, Dict[str, Any]] = {}
-    for hc in hotspot_clusters:
-        sentiment = str(hc.get("sentiment", "中性"))
-        negative = any(k in sentiment for k in ("警示", "分歧", "澄清", "利空", "减持", "回落"))
-        heat = _f(hc.get("heat"), 60.0)
-        for rs in hc.get("relatedStocks", []):
-            code = str(rs.get("code", ""))
-            if not code or code in news_catalyst:
-                continue
-            rel = _f(rs.get("relevance"), 60.0)
-            # 相关度 55% + 热点热度 45%；负向情绪门控直接压低催化分
-            cat = round(min(99.0, rel * 0.55 + heat * 0.45) * (0.72 if negative else 1.0), 1)
-            news_catalyst[code] = {
-                "catalystScore": cat,
-                "clusterId": hc.get("id", ""),
-                "conceptId": hc.get("conceptId", ""),
-                "clusterTitle": hc.get("title", ""),
-                "role": rs.get("role", "关联股"),
-                "sentiment": sentiment,
-                "negative": negative,
-            }
+    # v5：优先复用 daily_pool 已算好的 cat_map，保证选池与评分口径一致
+    news_catalyst: Dict[str, Dict[str, Any]] = dict(cat_map)
+    if not news_catalyst:
+        for hc in hotspot_clusters:
+            sentiment = str(hc.get("sentiment", "中性"))
+            negative = any(k in sentiment for k in ("警示", "分歧", "澄清", "利空", "减持", "回落"))
+            heat = _f(hc.get("heat"), 60.0)
+            for rs in hc.get("relatedStocks", []):
+                code = str(rs.get("code", ""))
+                if not code or code in news_catalyst:
+                    continue
+                rel = _f(rs.get("relevance"), 60.0)
+                # 相关度 55% + 热点热度 45%；负向情绪门控直接压低催化分
+                cat = round(min(99.0, rel * 0.55 + heat * 0.45) * (0.72 if negative else 1.0), 1)
+                news_catalyst[code] = {
+                    "catalystScore": cat,
+                    "clusterId": hc.get("id", ""),
+                    "conceptId": hc.get("conceptId", ""),
+                    "clusterTitle": hc.get("title", ""),
+                    "role": rs.get("role", "关联股"),
+                    "sentiment": sentiment,
+                    "negative": negative,
+                }
 
     stocks_map: Dict[str, Dict[str, Any]] = {}
     alerts: List[Dict[str, Any]] = []
 
-    # 先算一轮基础分，确定真实 K 线基因候选池（资讯推荐股 + 高分前排）
-    base_rank: List[tuple] = []
-    for st in market_data["watchlist_enriched"]:
-        pct = _f(st.get("pct"))
-        vr = _f(st.get("volRatio"), 1.0)
-        base = pct * 1.5 + vr * 8.0 + (14.0 if st["code"] in news_catalyst else 0.0)
-        base_rank.append((base, st["code"]))
-    base_rank.sort(reverse=True)
-    priority_codes = list(news_catalyst.keys()) + [c for _, c in base_rank]
-    genes = _build_gene_pool(
-        {s["code"]: s for s in market_data["watchlist_enriched"]},
-        priority_codes,
-    )
+    # v5：日内短线池已带真实/近似基因；仅对缺失基因的候选补充计算
+    genes: Dict[str, Dict[str, Any]] = {}
+    if universe and universe[0].get("gene"):
+        for st in universe:
+            if st.get("gene"):
+                g = dict(st["gene"])
+                g["source"] = "kline"
+                genes[st["code"]] = g
+    if len(genes) < len(universe):
+        base_rank: List[tuple] = []
+        for st in universe:
+            pct = _f(st.get("pct"))
+            vr = _f(st.get("volRatio"), 1.0)
+            base = pct * 1.5 + vr * 8.0 + (14.0 if st["code"] in news_catalyst else 0.0)
+            base_rank.append((base, st["code"]))
+        base_rank.sort(reverse=True)
+        priority_codes = [c for c in (list(news_catalyst.keys()) + [c for _, c in base_rank]) if c not in genes]
+        genes.update(_build_gene_pool(
+            {s["code"]: s for s in universe},
+            priority_codes,
+            max_real=24 if daily_pool else 42,
+        ))
 
-    for st in market_data["watchlist_enriched"]:
+    for st in universe:
         code = st["code"]
         pct = _f(st.get("pct"))
         vr = _f(st.get("volRatio"), 1.0)
@@ -355,6 +379,9 @@ def compute_scores_and_briefing(
         stock_record = {
             **st,
             "pinyin": code,
+            "poolSources": st.get("poolSources", ["new_news" if nc else "strong" if total >= 78 else "hotspot"]),
+            "poolTags": st.get("poolTags", list(dict.fromkeys([bucket] + ([nc["role"]] if nc else [])))),
+            "factorScore": st.get("factorScore", total),
             "auctionStatus": f"最新 {pct:+.2f}% · 换手 {tr:.1f}% · 量比 {vr:.2f}",
             "totalScore": total,
             "grade": grade,
@@ -409,7 +436,8 @@ def compute_scores_and_briefing(
                 "code": code,
                 "signalType": sig,
                 "signalDetail": f"涨幅 {pct:+.2f}% · 换手 {tr:.1f}% · 量比 {vr:.2f} · {bucket}",
-                "streak": f"自选收益 {st['addedReturnPct']:+.2f}%" if st.get("addedReturnPct") is not None else f"归属 {c_obj['name']} 活跃前排",
+                "streak": ("·".join(st.get("poolTags", [])[:3]) if st.get("poolTags")
+                           else (f"自选收益 {st['addedReturnPct']:+.2f}%" if st.get("addedReturnPct") is not None else f"归属 {c_obj['name']} 活跃前排")),
                 "time": "最新快照",
             })
 
@@ -517,14 +545,71 @@ def compute_scores_and_briefing(
 
     ai_summary = _optional_gemini_brief(top3, [stocks_map[c] for c in chosen[:3]])
 
+    # ---------------------------------------------------------------- 自选股特征标注层
+    # 自选股不再限定选股范围，只标注符合短线选股逻辑的特征；若未显式传入则用 watchlist_enriched
+    wl_source = watchlist if watchlist is not None else market_data.get("watchlist_enriched", [])
+    wl_ann: Dict[str, Dict[str, Any]] = {}
+    if daily_pool is not None:
+        try:
+            import daily_pool as _dp
+            wl_ann = _dp.annotate_watchlist(wl_source, universe, news_catalyst)
+        except Exception as exc:
+            print(f"[score_and_brief] 自选特征标注跳过: {exc}")
+    else:
+        # 兼容旧模式：用池内评分与资讯催化做简化标注
+        for st in wl_source:
+            c = st["code"]
+            r = stocks_map.get(c)
+            nc = news_catalyst.get(c)
+            wl_ann[c] = {
+                "inPool": r is not None,
+                "poolSources": (r or {}).get("poolSources", []),
+                "poolTags": (r or {}).get("poolTags", []),
+                "factorScore": (r or {}).get("factorScore", 0),
+                "newsCatalyst": nc,
+                "label": ("资讯催化" if nc else ("短线池" if r else "未入池")),
+                "hitCount": int(bool(r)) + int(bool(nc)),
+            }
+
+    # 给每只自选股生成前端可直接渲染的标注行（含基础行情与命中特征）
+    watchlist_stocks: List[Dict[str, Any]] = []
+    for st in wl_source:
+        c = st["code"]
+        ann = wl_ann.get(c, {})
+        r = stocks_map.get(c)
+        base = {
+            "code": c,
+            "name": st.get("name", c),
+            "board": st.get("board", "主板 10%"),
+            "price": float(st.get("price", 0.0)),
+            "pct": _f(st.get("pct")),
+            "turnoverRate": str(st.get("turnoverRate", st.get("turnover_rate", "0%"))),
+            "volRatio": _f(st.get("volRatio", st.get("vol_ratio", 1.0)), 1.0),
+            "floatCap": str(st.get("floatCap", st.get("market_cap_yi", "0") if isinstance(st.get("market_cap_yi"), str) else f"{st.get('market_cap_yi', 0)}亿")),
+            "conceptPath": st.get("conceptPath") or (str(st.get("concept", "")).split("·")[:3]),
+            "addedReturnPct": st.get("addedReturnPct", st.get("added_return_pct")),
+            "totalScore": r["totalScore"] if r else 0,
+            "bucket": r["bucket"] if r else "",
+            "riskNotes": r["riskNotes"] if r else [],
+        }
+        base.update(ann)
+        watchlist_stocks.append(base)
+    hit_pool = sum(1 for x in watchlist_stocks if x.get("inPool"))
+    print(f"[score_and_brief] 短线池 {len(stocks_map)} 只 | 自选标注 {len(watchlist_stocks)} 只（命中今日池 {hit_pool} 只）")
+
     return {
         "generated_at": market_data["generated_at"],
         "mode": market_data["mode"],
+        "base_type": "daily_short_term_pool" if daily_pool else "watchlist_legacy",
+        "pool_meta": (daily_pool or {}).get("pool_meta", {}),
+        "pool_codes": [s["code"] for s in universe],
         "market_overview": market_data["market_overview"],
         "concepts": concepts,
         "northbound": market_data["northbound"],
         "stocks": stocks_map,
-        "watchlist_codes": [s["code"] for s in market_data["watchlist_enriched"]],
+        "watchlist_codes": [s["code"] for s in wl_source],
+        "watchlist_stocks": watchlist_stocks,
+        "watchlist_annotations": wl_ann,
         "hotspot_clusters": hotspot_clusters,
         "short_term_alerts": alerts[:12],
         "premarket_picks": premarket_picks,

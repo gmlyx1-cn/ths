@@ -35,7 +35,9 @@
         "northbound_json": "json (严格819新口径：盘后总成交、近10日十大活跃股、盘中代理)",
         "briefing_picks_json": "json (3条概念配置研判，资讯催化+市场活跃度占比>=30%)",
         "short_term_alerts_json": "json (放量突破/连续流入/连续放量/高换手预警池)",
-        "ai_morning_summary": "string (早盘60字主线总评)"
+        "ai_morning_summary": "string (早盘60字主线总评)",
+        "pool_meta_json": "json (v5：每日短线池元数据 universe/pool_size/news_catalyst/source_breakdown/generated_at/method)",
+        "pool_json": "json (v5可选：全市场每日短线选股池个股精简表 {code:{...}} ≤120只，前端优先作为选股底座，缺失时回退内联快照)"
       }
     },
     "hotspot_clusters": {

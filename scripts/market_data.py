@@ -288,38 +288,44 @@ def _limit_pct(code: str, name: str = "") -> float:
 def fetch_kline(code: str, lmt: int = 130) -> List[Dict[str, Any]]:
     """前复权日K：优先腾讯（稳定可用），东财兜底；统一返回 kline_gene 所需字段。"""
     mk = "sh" if code.startswith(("6", "9")) else ("bj" if code.startswith(("43", "83", "87", "88", "92")) else "sz")
-    try:
-        url = ("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s%s,day,,,%d,qfq"
-               % (mk, code, lmt))
-        d = get_json(url, timeout=4.0)
-        node = ((d or {}).get("data") or {}).get(mk + code) or {}
-        rows = node.get("qfqday") or node.get("day") or []
-        out: List[Dict[str, Any]] = []
-        prev_close = None
-        for p in rows:
-            if len(p) < 6:
-                continue
-            try:
-                o, c, h, low, vol = float(p[1]), float(p[2]), float(p[3]), float(p[4]), float(p[5])
-                pct = ((c / prev_close - 1) * 100.0) if prev_close else 0.0
-                amp = ((h - low) / prev_close * 100.0) if prev_close else 0.0
-                out.append({"date": p[0], "open": o, "close": c, "high": h, "low": low,
-                            "vol": vol, "amount": 0.0, "amp": round(amp, 2),
-                            "pct": round(pct, 2), "turnover": 0.0})
-                prev_close = c
-            except Exception:
-                continue
-        if len(out) >= 6:
-            return out
-    except Exception:
-        pass
-    # 东财兜底
+    url = ("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s%s,day,,,%d,qfq"
+           % (mk, code, lmt))
+    # 腾讯接口偶发连接重置，重试 2 次（并发时更稳），避免误落被拒的东财兜底
+    for _attempt in range(2):
+        try:
+            d = get_json(url, timeout=3.5)
+            node = ((d or {}).get("data") or {}).get(mk + code) or {}
+            rows = node.get("qfqday") or node.get("day") or []
+            out: List[Dict[str, Any]] = []
+            prev_close = None
+            for p in rows:
+                if len(p) < 6:
+                    continue
+                try:
+                    o, c, h, low, vol = float(p[1]), float(p[2]), float(p[3]), float(p[4]), float(p[5])
+                    pct = ((c / prev_close - 1) * 100.0) if prev_close else 0.0
+                    amp = ((h - low) / prev_close * 100.0) if prev_close else 0.0
+                    out.append({"date": p[0], "open": o, "close": c, "high": h, "low": low,
+                                "vol": vol, "amount": 0.0, "amp": round(amp, 2),
+                                "pct": round(pct, 2), "turnover": 0.0})
+                    prev_close = c
+                except Exception:
+                    continue
+            if len(out) >= 6:
+                return out
+            break
+        except Exception:
+            time.sleep(0.2)
+    # 东财兜底（本网络常被拒，缩短超时避免拖累批量）
     secid = ("1." + code) if code.startswith(("6", "9")) else ("0." + code)
     url = ("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=%s"
            "&fields1=f1,f2,f3,f4,f5,f6"
            "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f61&klt=101&fqt=1&end=20500101&lmt=%d"
            % (secid, lmt))
-    d = get_json(url, timeout=3.0)
+    try:
+        d = get_json(url, timeout=2.0)
+    except Exception:
+        return []
     out = []
     for line in ((d or {}).get("data") or {}).get("klines") or []:
         p = line.split(",")
@@ -388,18 +394,33 @@ def kline_gene(rows: List[Dict[str, Any]], code: str, name: str = "") -> Optiona
     }
 
 
-def batch_genes(codes: List[str], max_workers: int = 12) -> Dict[str, Dict[str, Any]]:
-    """并发拉取多只 K 线基因，失败静默跳过。"""
+def batch_genes(codes: List[str], max_workers: int = 8,
+                time_budget: float = 18.0) -> Dict[str, Dict[str, Any]]:
+    """并发拉取多只 K 线基因，失败静默跳过；带总时间预算，超时即降级近似基因。"""
     def one(code: str) -> Optional[Dict[str, Any]]:
         try:
             return code, kline_gene(fetch_kline(code), code)
         except Exception:
             return None
     out: Dict[str, Dict[str, Any]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
-        for res in ex.map(one, codes):
-            if res and res[1]:
-                out[res[0]] = res[1]
+    t0 = time.time()
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+    try:
+        futs = [ex.submit(one, c) for c in codes]
+        try:
+            for fut in concurrent.futures.as_completed(futs, timeout=time_budget):
+                try:
+                    res = fut.result()
+                    if res and res[1]:
+                        out[res[0]] = res[1]
+                except Exception:
+                    pass
+                if time.time() - t0 > time_budget:
+                    break
+        except concurrent.futures.TimeoutError:
+            pass
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
     return out
 
 

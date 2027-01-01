@@ -370,36 +370,107 @@
     };
   }
 
-  function buildSnapshot(watchlistRows, snapRows, clusterRows, pickRows) {
-    const demoStocks = DEMO_SNAP.stocks || {};
-    const stocks = {};
-    for (const row of watchlistRows) {
-      const base = defaultStock(row);
-      const rich = demoStocks[row.code];
-      if (rich) {
-        // 保留 demo 的详尽分析字段，用云数据库最新基础字段覆盖
-        stocks[row.code] = Object.assign({}, rich, {
-          code: row.code,
-          name: base.name,
-          board: row.board || rich.board,
-          price: Number(row.price) || rich.price,
-          pct: Number(row.pct) || rich.pct,
-          turnoverRate: Number(row.turnover_rate) ? Number(row.turnover_rate) + "%" : rich.turnoverRate,
-          volRatio: Number(row.vol_ratio) || rich.volRatio,
-          floatCap: Number(row.market_cap_yi) ? Number(row.market_cap_yi) + "亿" : rich.floatCap,
-          addedDate: row.added_date || rich.addedDate,
-          addedPrice: row.added_price == null ? rich.addedPrice : Number(row.added_price),
-          addedReturnPct: row.added_return_pct == null ? rich.addedReturnPct : Number(row.added_return_pct),
-        });
-      } else {
-        stocks[row.code] = base;
+  // 资讯催化映射（供自选股动态标注）
+  function buildCatalystMap(clusters) {
+    const map = {};
+    for (const c of clusters) {
+      const sent = String(c.sentiment || "中性");
+      const neg = /警示|分歧|澄清|利空|减持|回落/.test(sent);
+      const heat = Number(c.heat) || 60;
+      for (const rs of (c.relatedStocks || [])) {
+        const code = String(rs.code || "");
+        if (!code || map[code]) continue;
+        const rel = Number(rs.relevance) || 60;
+        map[code] = {
+          catalystScore: Math.round(Math.min(99, rel * 0.55 + heat * 0.45) * (neg ? 0.72 : 1) * 10) / 10,
+          role: rs.role || "关联股", sentiment: sent, negative: neg,
+          clusterTitle: c.title || "", clusterId: c.id || "",
+        };
       }
     }
+    return map;
+  }
 
+  // v5：自选股不参与选股，按代码动态标注「符合哪些短线选股逻辑」
+  function annotateWatchlistRows(watchlistRows, poolStocks, clusters) {
+    const catMap = buildCatalystMap(clusters);
+    const preAnn = DEMO_SNAP.watchlist_annotations || {};
+    return watchlistRows.map(row => {
+      const code = row.code;
+      const pool = poolStocks[code];
+      const cat = catMap[code];
+      const offline = preAnn[code] || {};
+      const inPool = Boolean(pool);
+      let poolTags = pool ? asArray(pool.poolTags) : (cat ? ["资讯催化"] : asArray(offline.poolTags));
+      let poolSources = pool ? asArray(pool.poolSources) : (cat ? ["new_news"] : asArray(offline.poolSources));
+      // 依据云库实时涨幅/量比补充特征（用户导入新自选也能即时标注）
+      const pct = Number(row.pct) || 0;
+      const vr = Number(row.vol_ratio) || 1;
+      const tr = Number(row.turnover_rate) || 0;
+      const extra = [];
+      if (pct >= 9.5) extra.push("涨停");
+      else if (pct >= 7) extra.push("大涨前排");
+      if (pct >= 7 && vr >= 1.5) extra.push("放量突破");
+      if (tr >= 20) extra.push("高换手");
+      if (cat) extra.push("资讯催化");
+      poolTags = [...new Set([...poolTags, ...extra])].slice(0, 8);
+      if (extra.length && !poolSources.length) poolSources = ["strong"];
+      const parts = [];
+      if (poolSources.includes("new_news") || cat) parts.push("资讯催化");
+      if (poolSources.includes("strong")) parts.push("近期强势");
+      if (poolSources.includes("hotspot")) parts.push("市场热点");
+      const label = inPool ? (parts.join("·") || "短线池") : (parts.length ? parts.join("·") : "未入池");
+      return {
+        code, name: row.name && !String(row.name).startsWith("待同步_") ? row.name : code,
+        board: row.board || "主板 10%",
+        price: Number(row.price) || 0, pct,
+        turnoverRate: tr ? tr + "%" : "0%",
+        volRatio: vr,
+        floatCap: Number(row.market_cap_yi) ? Number(row.market_cap_yi) + "亿" : "—",
+        conceptPath: String(row.concept && row.concept !== "待同步概念" ? row.concept : (row.board || "主板")).split(/[·›\s]+/).filter(Boolean).slice(0, 3),
+        addedReturnPct: row.added_return_pct == null ? null : Number(row.added_return_pct),
+        totalScore: pool ? (Number(pool.totalScore) || 0) : 0,
+        bucket: pool ? (pool.bucket || "") : "",
+        riskNotes: pool ? asArray(pool.riskNotes) : [],
+        inPool, poolSources, poolTags, label,
+        factorScore: pool ? (Number(pool.factorScore) || 0) : (Number(offline.factorScore) || 0),
+        newsCatalyst: cat || null,
+        hitCount: new Set(poolSources).size + (cat ? 1 : 0),
+      };
+    });
+  }
+
+  function buildSnapshot(watchlistRows, snapRows, clusterRows, pickRows) {
     const latest = snapRows[0] || {};
+    const clusters = clusterRows.length ? clusterRows.map(c => ({
+      id: c.cluster_id || "",
+      conceptId: c.concept_id || "",
+      conceptPath: asArray(parseJson(c.concept_path, [])),
+      title: c.title || "",
+      heat: Number(c.heat) || 0,
+      sentiment: c.sentiment || "中性",
+      updateTime: c.update_time || "",
+      sources: asArray(parseJson(c.sources_json, [])),
+      relatedStocks: asArray(parseJson(c.related_stocks_json, [])),
+      aiComment: asArray(parseJson(c.ai_comment_json, [])),
+      articles: asArray(parseJson(c.articles_json, [])),
+      linkageNote: c.linkage_note || "",
+    })) : (DEMO_SNAP.hotspot_clusters || []);
+
+    // v5 底座：选股域 = 每日全市场短线池（云库 pool_json 优先，否则内联融合快照的 120 只）
+    const cloudPool = parseJson(latest.pool_json, null);
+    const stocks = (cloudPool && Object.keys(cloudPool).length) ? cloudPool : (DEMO_SNAP.stocks || {});
+    const poolMeta = parseJson(latest.pool_meta_json, null) || DEMO_SNAP.pool_meta || {};
+    const poolCodes = Object.keys(stocks).sort((a, b) =>
+      (Number(stocks[b].totalScore) || 0) - (Number(stocks[a].totalScore) || 0));
+    const watchlistStocks = annotateWatchlistRows(watchlistRows, stocks, clusters);
+
     const snap = {
       generated_at: latest.generated_at ? new Date(latest.generated_at).toLocaleString("zh-CN") : (DEMO_SNAP.generated_at || "实时云库"),
       mode: "cloud",
+      base_type: "daily_short_term_pool",
+      pool_meta: poolMeta,
+      pool_codes: poolCodes,
       market_overview: Object.assign({}, DEMO_SNAP.market_overview || {}, parseJson(latest.market_overview_json, {}) || {}),
       concepts: latest.concepts_json ? asArray(parseJson(latest.concepts_json, [])) : (DEMO_SNAP.concepts || []),
       northbound: Object.assign({}, DEMO_SNAP.northbound || {}, parseJson(latest.northbound_json, {}) || {}),
@@ -408,23 +479,12 @@
       ai_morning_summary: latest.ai_morning_summary || DEMO_SNAP.ai_morning_summary || "",
       stocks,
       watchlist_codes: watchlistRows.map(r => r.code),
-      hotspot_clusters: clusterRows.length ? clusterRows.map(c => ({
-        id: c.cluster_id || "",
-        conceptId: c.concept_id || "",
-        conceptPath: asArray(parseJson(c.concept_path, [])),
-        title: c.title || "",
-        heat: Number(c.heat) || 0,
-        sentiment: c.sentiment || "中性",
-        updateTime: c.update_time || "",
-        sources: asArray(parseJson(c.sources_json, [])),
-        relatedStocks: asArray(parseJson(c.related_stocks_json, [])),
-        aiComment: asArray(parseJson(c.ai_comment_json, [])),
-        articles: asArray(parseJson(c.articles_json, [])),
-        linkageNote: c.linkage_note || "",
-      })) : (DEMO_SNAP.hotspot_clusters || []),
+      watchlist_stocks: watchlistStocks,
+      watchlist_annotations: Object.fromEntries(watchlistStocks.map(x => [x.code, x])),
+      hotspot_clusters: clusters,
       premarket_picks: pickRows.length ? pickRows.map(p => {
         const extra = parseJson(p.extra_json, {});
-        const rich = DEMO_SNAP.premarket_picks && (DEMO_SNAP.premarket_picks || []).find(x => x.code === p.code) || {};
+        const rich = (DEMO_SNAP.premarket_picks || []).find(x => x.code === p.code) || {};
         return {
           code: p.code,
           priority: p.priority,

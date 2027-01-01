@@ -190,21 +190,22 @@
     <div class="brand">
       <span class="dot"></span>
       <span class="text-white bold" style="font-size:14px;">A股短线决策终端</span>
-      <span class="tag">V3 定版 · 方案B (同花顺自动同步 + WorkBuddy)</span>
+      <span class="tag">V5 · 全市场短线池底座 + 自选特征标注</span>
       <span id="snap-time" class="text-muted mono" style="font-size:11px;"></span>
     </div>
     <div class="nav-bar">
       <div class="nav-group">
         <button id="nav-dashboard" class="nav-btn active">① 决策主盘</button>
-        <button id="nav-news" class="nav-btn">② 资讯热点</button>
-        <button id="nav-funds" class="nav-btn">③ 资金北向</button>
-        <button id="nav-alerts" class="nav-btn">④ 短线预警 <span id="badge-alerts" class="tag-up mono" style="padding:0 4px;border-radius:3px;">0</span></button>
-        <button id="nav-stock" class="nav-btn">⑤ 个股详情</button>
-        <button id="nav-watchlist" class="nav-btn">⑥ 自选全表 <span id="badge-wl" class="tag-blue mono" style="padding:0 4px;border-radius:3px;">35</span></button>
+        <button id="nav-pool" class="nav-btn">② 每日短线池 <span id="badge-pool" class="tag-up mono" style="padding:0 4px;border-radius:3px;">0</span></button>
+        <button id="nav-news" class="nav-btn">③ 资讯热点</button>
+        <button id="nav-funds" class="nav-btn">④ 资金北向</button>
+        <button id="nav-alerts" class="nav-btn">⑤ 短线预警 <span id="badge-alerts" class="tag-up mono" style="padding:0 4px;border-radius:3px;">0</span></button>
+        <button id="nav-stock" class="nav-btn">⑥ 个股详情</button>
+        <button id="nav-watchlist" class="nav-btn">⑦ 自选标注 <span id="badge-wl" class="tag-blue mono" style="padding:0 4px;border-radius:3px;">0</span></button>
       </div>
       <button id="btn-import" class="tag-purple" style="padding:4px 9px;border-radius:6px;font-size:11px;font-weight:600;">截屏 / 同花顺导入</button>
       <div class="search-wrap">
-        <input id="search-input" class="search-input" placeholder="搜自选代码 / 名称 / 概念..." autocomplete="off" />
+        <input id="search-input" class="search-input" placeholder="搜短线池 / 自选代码 / 名称..." autocomplete="off" />
         <div id="search-drop" class="search-drop hidden"></div>
       </div>
     </div>
@@ -236,7 +237,24 @@
     const PREMARKET = SNAP.premarket_picks || [];
     const BRIEFING = SNAP.briefing_picks || [];
     const NB = SNAP.northbound || { dates: [], turnoverBillion: [], marketSharePct: [], topActive: [], proxy: {} };
-    const defaultCodes = (SNAP.watchlist_codes && SNAP.watchlist_codes.length) ? [...SNAP.watchlist_codes] : Object.keys(STOCKS);
+    const POOL_META = SNAP.pool_meta || {};
+    const POOL_CODES = (SNAP.pool_codes && SNAP.pool_codes.length) ? [...SNAP.pool_codes] : Object.keys(STOCKS);
+    const WATCHLIST_STOCKS = SNAP.watchlist_stocks || [];
+    // 自选股补入 STOCKS 索引以便个股详情/搜索可打开（不并入短线池 POOL_CODES）
+    for (const w of WATCHLIST_STOCKS) {
+      if (!STOCKS[w.code]) {
+        STOCKS[w.code] = {
+          ...w, pinyin: w.code, conceptId: "c_watch", role: "自选观察", relevance: 0,
+          auctionStatus: `${w.label || "自选股"} · 未入选今日短线池`,
+          keyLevels: { ma5Bias: "-", high20: "-", support: "-", resistance: "-", limitUpDist: "-" },
+          orderBook: { asks: [], bids: [] }, flow5d: [], tradePlan: { catalyst: "自选观察池，未入选今日短线选股池", entry: "参考短线池同题材前排", invalidation: "—" },
+          scores: [], dna: { luCountYear: 0, ldCountYear: 0, maxStreak: "-", sealRate: "-", friedRate: "-", firstBoardPremium: "-", monthlyLu: [] },
+          kline: [], peers: [], totalScore: 0, grade: "自选观察", bucket: "未入池",
+        };
+      }
+    }
+    // 底座 = 每日全市场短线池；自选股仅在 ⑦ 自选标注页作为观察池展示
+    const defaultCodes = POOL_CODES.length ? [...POOL_CODES] : Object.keys(STOCKS);
 
     const state = {
       view: "dashboard",
@@ -246,9 +264,12 @@
       leftTab: "premarket",
       alertFilter: "all",
       wlSort: "score",
+      poolSource: "all",
+      poolTag: "all",
+      wlOnlyHit: false,
       chartMode: "daily",
       prevView: "dashboard",
-      watchlist: defaultCodes
+      watchlist: WATCHLIST_STOCKS.map(x => x.code)
     };
 
     function toast(msg) {
@@ -269,6 +290,8 @@
     }
 
     function renderMarketStrip() {
+      const pm = POOL_META || {};
+      const sd = pm.source_breakdown || {};
       return `<section class="panel strip">
         <div class="flex-row">
           ${MARKET.indices.map(i => `<div><span class="text-muted">${i.name}</span> <span class="mono bold ${i.up ? "text-up" : "text-down"}" style="font-size:13px;">${i.price}</span> <span class="mono ${i.up ? "text-up" : "text-down"}">${i.pct}</span></div>`).join("")}
@@ -277,6 +300,7 @@
           <span>成交 <b class="mono text-white">${MARKET.turnover}</b> <span class="mono text-up">(${MARKET.turnoverDelta})</span></span>
           <span>涨跌 <b class="mono text-up">${MARKET.advancers}</b>/<b class="mono text-down">${MARKET.decliners}</b></span>
           <span>涨停/跌停/炸板 <b class="mono text-up">${MARKET.limitUp}</b>/<b class="mono text-down">${MARKET.limitDown}</b>/<b class="mono text-amber">${MARKET.friedRate}</b></span>
+          <span class="tag-up" style="padding:1px 5px;">全市场短线池 ${pm.pool_size || STOCKS.length} 只（全A ${pm.universe || "?"} 筛选）· 资讯催化 ${pm.news_catalyst || 0}</span>
         </div>
       </section>`;
     }
@@ -335,14 +359,14 @@
               <div style="display:flex;flex-direction:column;gap:6px;">${briefingCards()}</div>
             </section>
             <section class="panel panel-grow">
-              <div class="sec-head"><div class="sec-title"><span class="bar-accent" style="background:#f43f5e;"></span> 盘前精选关注池 (${PREMARKET.length})</div><span class="link-btn" data-act="view" data-view="watchlist">自选全表 ${state.watchlist.length} 只 →</span></div>
+              <div class="sec-head"><div class="sec-title"><span class="bar-accent" style="background:#f43f5e;"></span> 短线池精选 Top${PREMARKET.length}（资讯×技术共振）</div><span class="link-btn" data-act="view" data-view="pool">每日短线池 ${POOL_CODES.length} 只 →</span></div>
               <div class="scroll-box">${premarketCards()}</div>
             </section>
           </div>
           <div class="col-7" style="min-height:0;gap:8px;">
             <section class="panel" style="flex:0 0 auto;">
               <div class="sec-head">
-                <div class="sec-title"><span class="bar-accent"></span> 强势题材概念矩阵 <span class="text-muted" style="font-weight:400;">点击题材跳转资讯热点</span></div>
+                <div class="sec-title"><span class="bar-accent"></span> 强势题材概念矩阵 <span class="text-muted" style="font-weight:400;">点击题材跳转③资讯热点</span></div>
                 <div class="flex-row" style="gap:4px;">
                   ${[{k:"composite",l:"复合"},{k:"pct",l:"涨幅"},{k:"inflow",l:"净流入"},{k:"news",l:"资讯"}].map(b => `<button data-act="csort" data-sort="${b.k}" class="pill-btn ${state.conceptSort === b.k ? "active" : ""}">${b.l}</button>`).join("")}
                 </div>
@@ -370,9 +394,9 @@
             <section class="panel" style="flex:0 0 auto;">
               <div class="sec-head" style="margin-bottom:0;"><div class="sec-title"><span class="bar-accent" style="background:var(--purple);"></span> 快捷联动</div></div>
               <div class="flex-row" style="margin-top:8px;gap:6px;">
-                <button data-act="view" data-view="news" class="pill-btn" style="border:1px solid #2b364a;">② 资讯热点 · ${CLUSTERS.length} 组热点簇 →</button>
-                <button data-act="view" data-view="funds" class="pill-btn" style="border:1px solid #2b364a;">③ 资金北向 · 主力流向 →</button>
-                <button data-act="view" data-view="alerts" class="pill-btn" style="border:1px solid #2b364a;">④ 短线预警 · ${ALERTS.length} 只异动 →</button>
+                <button data-act="view" data-view="pool" class="pill-btn" style="border:1px solid #2b364a;">② 每日短线池 · ${POOL_CODES.length} 只 →</button>
+                <button data-act="view" data-view="news" class="pill-btn" style="border:1px solid #2b364a;">③ 资讯热点 · ${CLUSTERS.length} 组热点簇 →</button>
+                <button data-act="view" data-view="watchlist" class="pill-btn" style="border:1px solid #2b364a;">⑦ 自选标注 · 命中 ${WATCHLIST_STOCKS.filter(x => x.inPool).length} 只 →</button>
               </div>
             </section>
           </div>
@@ -380,7 +404,7 @@
       </div>`;
     }
 
-    // ② 资讯热点：精简热点聚合流 + 风格轮动迁移（1屏）
+    // ③ 资讯热点：精简热点聚合流 + 风格轮动迁移（1屏）
     function renderNewsView() {
       const filtered = CLUSTERS.filter(c => state.conceptFilter === "all" || c.conceptId === state.conceptFilter);
       return `<div class="page">
@@ -433,7 +457,7 @@
       </div>`;
     }
 
-    // ③ 资金北向：主力资金净流入图 + 北向趋势与活跃（1屏）
+    // ④ 资金北向：主力资金净流入图 + 北向趋势与活跃（1屏）
     function renderFundsView() {
       return `<div class="page">
         <div class="page-row grow" style="grid-template-columns: 6fr 6fr;">
@@ -609,21 +633,78 @@
       </div>`;
     }
 
+    // ② 每日短线池：全市场按短线逻辑每日筛选的选股底座（可整页滚动）
+    function renderPoolView() {
+      const pm = POOL_META || {};
+      const sd = pm.source_breakdown || {};
+      let items = POOL_CODES.map(c => STOCKS[c]).filter(Boolean);
+      if (state.poolSource !== "all") items = items.filter(s => (s.poolSources || []).includes(state.poolSource));
+      if (state.poolTag !== "all") items = items.filter(s => (s.poolTags || []).includes(state.poolTag));
+      items.sort((a, b) => (b.totalScore - a.totalScore) || ((b.factorScore || 0) - (a.factorScore || 0)));
+      const allTags = [...new Set(POOL_CODES.flatMap(c => (STOCKS[c] && STOCKS[c].poolTags) || []))]
+        .sort((a, b) => POOL_CODES.filter(c => ((STOCKS[c] && STOCKS[c].poolTags) || []).includes(b)).length
+                      - POOL_CODES.filter(c => ((STOCKS[c] && STOCKS[c].poolTags) || []).includes(a)).length).slice(0, 14);
+      const srcLabel = { new_news: "资讯催化", strong: "近期强势", hotspot: "市场热点" };
+      return `<div style="height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+        <div class="flex-row" style="justify-content:space-between;align-items:center;flex-shrink:0;">
+          <div class="sec-title"><span class="bar-accent" style="background:#f43f5e;"></span> 每日短线选股池 · 全A ${pm.universe || "?"} 只筛出 ${POOL_CODES.length} 只</div>
+          <button data-act="view" data-view="dashboard" class="link-btn">← 回主盘</button>
+        </div>
+        <div class="flex-row" style="font-size:11px;gap:6px;flex-shrink:0;">
+          <span class="tag-up">资讯催化 ${sd.new_news || 0}</span>
+          <span class="tag">近期强势 ${sd.strong || 0}</span>
+          <span class="tag-blue">市场热点 ${sd.hotspot || 0}</span>
+          <span class="text-muted">真实日K ${pm.kline_real || 0} · 与自选重合 ${pm.watchlist_overlap || 0} · 生成 ${pm.generated_at || ""}</span>
+        </div>
+        <div class="flex-row" style="gap:4px;flex-shrink:0;">
+          ${[{k:"all",l:"全部来源"},{k:"new_news",l:"资讯催化"},{k:"strong",l:"近期强势"},{k:"hotspot",l:"市场热点"}].map(b => `<button data-act="psource" data-src="${b.k}" class="pill-btn ${state.poolSource === b.k ? "active" : ""}">${b.l}</button>`).join("")}
+          <span style="color:#4b5563;">|</span>
+          <button data-act="ptag" data-tag="all" class="pill-btn ${state.poolTag === "all" ? "active" : ""}">全部特征</button>
+          ${allTags.map(t => `<button data-act="ptag" data-tag="${t}" class="pill-btn ${state.poolTag === t ? "active" : ""}">${t}</button>`).join("")}
+        </div>
+        <section class="panel" style="flex-shrink:0;">
+          <div class="table-wrap" style="max-height:none;overflow:visible;"><table>
+            <thead><tr><th>股票 / 代码</th><th>来源</th><th>短线特征标注</th><th>概念</th><th class="right">现价 / 涨跌</th><th class="right">换手 / 量比</th><th class="right">因子 / 五维分</th></tr></thead>
+            <tbody>${items.map(s => `<tr class="clickable" data-act="stock" data-code="${s.code}">
+              <td><b class="text-white">${s.name}</b><div class="mono text-muted" style="font-size:10px;">${s.code} · ${s.floatCap}${s.code === (POOL_META && "") ? "" : ""}</div></td>
+              <td>${(s.poolSources || []).map(x => `<span class="${x === "new_news" ? "tag-purple" : x === "strong" ? "tag-up" : "tag-blue"}" style="font-size:9px;padding:1px 4px;margin-right:2px;">${srcLabel[x] || x}</span>`).join("")}</td>
+              <td>${(s.poolTags || []).slice(0, 5).map(t => `<span class="tag" style="font-size:9px;padding:1px 4px;margin-right:2px;">${t}</span>`).join("")}</td>
+              <td class="text-blue" style="font-size:10px;">${(s.conceptPath || []).join(" › ")}</td>
+              <td class="right mono"><b class="${s.pct >= 0 ? "text-up" : "text-down"}">${s.price.toFixed(2)}</b><div class="${s.pct >= 0 ? "text-up" : "text-down"}">${s.pct >= 0 ? "+" : ""}${s.pct.toFixed(2)}%</div></td>
+              <td class="right mono"><div>${s.turnoverRate}</div><div class="text-amber">量比 ${s.volRatio}</div></td>
+              <td class="right mono"><div class="text-muted" style="font-size:10px;">因子 ${s.factorScore || "-"}</div><div class="bold text-amber">${s.totalScore}</div></td>
+            </tr>`).join("")}</tbody>
+          </table></div>
+        </section>
+      </div>`;
+    }
+
+    // ⑦ 自选标注：自选股仅作观察池，逐只标注符合的短线逻辑特征（可整页滚动）
     function renderWatchlistView() {
-      const items = state.watchlist.map(c => STOCKS[c]).filter(Boolean).sort((a, b) => {
+      let items = WATCHLIST_STOCKS.filter(Boolean);
+      if (state.wlOnlyHit) items = items.filter(x => x.hitCount > 0);
+      items.sort((a, b) => {
         if (state.wlSort === "pct") return b.pct - a.pct;
         if (state.wlSort === "volRatio") return b.volRatio - a.volRatio;
         if (state.wlSort === "return") return (b.addedReturnPct ?? -999) - (a.addedReturnPct ?? -999);
-        return b.totalScore - a.totalScore;
+        return (b.hitCount - a.hitCount) || (b.factorScore - a.factorScore);
       });
+      const hit = WATCHLIST_STOCKS.filter(x => x.inPool).length;
+      const tagged = WATCHLIST_STOCKS.filter(x => x.hitCount > 0).length;
+      const tagStyle = t => t === "资讯催化" ? "tag-purple" : (["涨停","20cm涨停","近期强势","5日强势","放量突破","主力抢筹","连板接力"].includes(t) ? "tag-up" : "tag-blue");
       return `<div style="height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
         <div class="flex-row" style="justify-content:space-between;align-items:center;flex-shrink:0;">
-          <div class="sec-title"><span class="bar-accent" style="background:var(--blue);"></span> 自选全表 · 盘前精选与 ${items.length} 只自选股（唯一可整页滚动页）</div>
+          <div class="sec-title"><span class="bar-accent" style="background:var(--blue);"></span> 自选股特征标注 · 共 ${WATCHLIST_STOCKS.length} 只 · 命中今日短线池 <b class="text-up">${hit}</b> 只 · 符合短线特征 <b class="text-amber">${tagged}</b> 只</div>
           <button data-act="view" data-view="dashboard" class="link-btn">← 回主盘</button>
+        </div>
+        <div class="flex-row" style="gap:4px;flex-shrink:0;">
+          <button data-act="wlhit" class="pill-btn ${state.wlOnlyHit ? "active" : ""}">${state.wlOnlyHit ? "✓ 仅看符合短线特征" : "仅看符合短线特征"}</button>
+          ${[{k:"score",l:"按命中/因子"},{k:"pct",l:"按涨幅"},{k:"volRatio",l:"按量比"},{k:"return",l:"按自选收益"}].map(b => `<button data-act="wlsort" data-sort="${b.k}" class="pill-btn ${state.wlSort === b.k ? "active" : ""}">${b.l}</button>`).join("")}
+          <span class="text-muted" style="font-size:10px;">说明：自选股不参与选股，仅标注符合「市场热点 / 新资讯催化 / 近期强势」的特征</span>
         </div>
         <div class="grid-12">
         <section class="panel col-5">
-          <div class="sec-title" style="margin-bottom:8px;"><span class="bar-accent" style="background:var(--amber);"></span> 盘前精选关注池（昨日走势 + 隔夜资讯）</div>
+          <div class="sec-title" style="margin-bottom:8px;"><span class="bar-accent" style="background:var(--amber);"></span> 短线池精选 Top${PREMARKET.length}（资讯×技术共振）</div>
           <div style="display:flex;flex-direction:column;gap:8px;">
             ${PREMARKET.map(pm => {
               const s = STOCKS[pm.code]; if (!s) return "";
@@ -638,20 +719,18 @@
         </section>
         <section class="panel col-7">
           <div class="sec-head">
-            <div class="sec-title"><span class="bar-accent" style="background:var(--blue);"></span> 我的真实自选股池（共 ${items.length} 只）</div>
-            <div class="flex-row" style="gap:4px;">
-              ${[{k:"score",l:"按五维分"},{k:"pct",l:"按涨幅"},{k:"volRatio",l:"按量比"},{k:"return",l:"按自选收益"}].map(b => `<button data-act="wlsort" data-sort="${b.k}" class="pill-btn ${state.wlSort === b.k ? "active" : ""}">${b.l}</button>`).join("")}
-            </div>
+            <div class="sec-title"><span class="bar-accent" style="background:var(--blue);"></span> 我的自选股 · 短线特征标注（显示 ${items.length} 只）</div>
           </div>
           <div class="table-wrap" style="max-height:none;overflow:visible;"><table>
-            <thead><tr><th>股票 / 代码</th><th>概念</th><th class="right">现价 / 涨跌</th><th class="right">换手 / 量比</th><th class="right">自选收益</th><th class="right">五维分</th></tr></thead>
+            <thead><tr><th>股票 / 代码</th><th>短线标注</th><th>特征标签</th><th class="right">现价 / 涨跌</th><th class="right">换手 / 量比</th><th class="right">自选收益</th><th class="right">因子分</th></tr></thead>
             <tbody>${items.map(s => `<tr class="clickable" data-act="stock" data-code="${s.code}">
               <td><b class="text-white">${s.name}</b><div class="mono text-muted" style="font-size:10px;">${s.code} · ${s.floatCap}</div></td>
-              <td class="text-blue">${s.conceptPath.join(" › ")}</td>
-              <td class="right mono"><b class="${s.pct >= 0 ? "text-up" : "text-down"}">${s.price.toFixed(2)}</b><div class="${s.pct >= 0 ? "text-up" : "text-down"}">${s.pct >= 0 ? "+" : ""}${s.pct.toFixed(2)}%</div></td>
-              <td class="right mono"><div>${s.turnoverRate}</div><div class="text-amber">量比 ${s.volRatio}</div></td>
+              <td>${s.inPool ? `<span class="tag-up" style="font-size:9px;">★入今日短线池</span>` : (s.hitCount > 0 ? `<span class="tag" style="font-size:9px;">符合短线特征</span>` : `<span class="text-muted" style="font-size:9px;">未入池</span>`)}<div class="text-muted" style="font-size:9px;margin-top:2px;">${s.label || ""}</div></td>
+              <td>${(s.poolTags || []).slice(0, 5).map(t => `<span class="${tagStyle(t)}" style="font-size:9px;padding:1px 4px;margin-right:2px;">${t}</span>`).join("") || "—"}</td>
+              <td class="right mono"><b class="${s.pct >= 0 ? "text-up" : "text-down"}">${Number(s.price || 0).toFixed(2)}</b><div class="${s.pct >= 0 ? "text-up" : "text-down"}">${s.pct >= 0 ? "+" : ""}${Number(s.pct || 0).toFixed(2)}%</div></td>
+              <td class="right mono"><div>${s.turnoverRate || "-"}</div><div class="text-amber">量比 ${s.volRatio || 1}</div></td>
               <td class="right mono ${s.addedReturnPct == null ? "text-muted" : s.addedReturnPct >= 0 ? "text-up" : "text-down"}">${s.addedReturnPct == null ? "—" : (s.addedReturnPct >= 0 ? "+" : "") + s.addedReturnPct + "%"}</td>
-              <td class="right mono bold text-amber">${s.totalScore}</td>
+              <td class="right mono bold ${s.inPool ? "text-amber" : "text-muted"}">${s.factorScore || "—"}</td>
             </tr>`).join("")}</tbody>
           </table></div>
         </section>
@@ -812,10 +891,11 @@
       }
     }
 
-    const VIEWS = ["dashboard","news","funds","alerts","stock","watchlist"];
+    const VIEWS = ["dashboard","pool","news","funds","alerts","stock","watchlist"];
     function render() {
       document.getElementById("snap-time").textContent = `快照：${SNAP.generated_at || "未生成"} (${SNAP.mode || "local"})`;
       document.getElementById("badge-alerts").textContent = String(ALERTS.length);
+      document.getElementById("badge-pool").textContent = String(POOL_CODES.length);
       document.getElementById("badge-wl").textContent = String(state.watchlist.length);
       VIEWS.forEach(v => {
         const el = document.getElementById("nav-" + v);
@@ -823,6 +903,7 @@
       });
       const app = document.getElementById("app");
       if (state.view === "dashboard") app.innerHTML = renderDashboard();
+      else if (state.view === "pool") app.innerHTML = renderPoolView();
       else if (state.view === "news") app.innerHTML = renderNewsView();
       else if (state.view === "funds") { app.innerHTML = renderFundsView(); setTimeout(() => { drawFlowChart(); drawNorthboundChart(); }, 20); }
       else if (state.view === "alerts") app.innerHTML = renderAlertsView();
@@ -863,6 +944,9 @@
       else if (a === "ltab") { state.leftTab = t.getAttribute("data-tab"); render(); }
       else if (a === "afilter") { state.alertFilter = t.getAttribute("data-sig"); render(); }
       else if (a === "wlsort") { state.wlSort = t.getAttribute("data-sort"); render(); }
+      else if (a === "wlhit") { state.wlOnlyHit = !state.wlOnlyHit; render(); }
+      else if (a === "psource") { state.poolSource = t.getAttribute("data-src"); render(); }
+      else if (a === "ptag") { state.poolTag = t.getAttribute("data-tag"); render(); }
       else if (a === "cmode") { state.chartMode = t.getAttribute("data-mode"); render(); }
       else if (a === "view") { state.view = t.getAttribute("data-view"); render(); }
     });
